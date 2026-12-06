@@ -113,7 +113,7 @@ def scrape_saves(page, conn, log_id: int, counts: dict, checkpoint=None) -> dict
             "instead of saved posts). Run `python save_session.py` to log in again "
             "and refresh auth_state.json. If this is running in Cloud Run, also push "
             "the new file as a Secret Manager version: `gcloud secrets versions add "
-            "linkedin-auth-state --data-file=auth_state.json`."
+            f"{os.getenv('AUTH_STATE_SECRET', 'linkedin-auth-state')} --data-file=auth_state.json`."
         )
 
     last_height = 0

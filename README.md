@@ -116,7 +116,7 @@ Text   : Here's what I've learned after 5 years building ML infra at scale…
 python app.py
 ```
 
-Opens at `http://localhost:5000`. Currently serves a health-check endpoint (`GET /`) that returns the total post count. Full post list, filters, FTS search, and tag editing are being built out in Phase 3.
+Opens at `http://localhost:5000`: browse, filter and search your posts, and ask questions about them in the "Ask Archive" chat. Sign-in uses [Clerk](https://clerk.com/), so set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` in `.env` first. "Ask Archive" also needs the BigQuery setup from step 5 of the deploy guide below.
 
 ---
 
@@ -344,56 +344,173 @@ Playwright is used as a workaround: it renders the saved posts page in a real Ch
 
 ---
 
-## Cloud Run Deployment (Planned — Phase 3)
+## Deploy your own copy on Google Cloud
 
-### Overview
+The live setup runs the scraper as a daily Cloud Run **Job** and the GUI as a Cloud Run **Service**, with the SQLite file kept in Cloud Storage and secrets in Secret Manager. `CLAUDE.md` explains why each piece is the way it is. Nothing in the code is tied to a particular project: everything below is set through the variables in step 1.
 
-The planned Cloud Run deployment will migrate Likarchive from a local tool to a hosted service, enabling access from any device without a local Python environment. The architecture shifts from a single-user file-based system to a containerised, multi-user application running on Google's infrastructure.
+These steps are the ones used for the original deployment, collected in order. They have not been replayed from scratch in a brand-new project, so expect to adjust the odd command.
 
-### What changes
+**Before you start:** get the local setup above working first (including `python save_session.py`, which creates `auth_state.json`). You also need the `gcloud` CLI, Docker, a GCP project with billing enabled, an [Anthropic API key](https://console.anthropic.com/), and a [Clerk](https://clerk.com/) application (for its publishable and secret keys).
 
-**Containerisation**
-The application is packaged into a Docker image and pushed to **Artifact Registry**. Cloud Run pulls from there to deploy. The `Dockerfile` will install Python dependencies, Playwright, and Chromium, and define the entrypoint for both the Flask web UI and the sync job.
+### 1. Set your values
 
-**Database**
-SQLite is replaced by **Cloud SQL (Postgres)**. The migration trigger is concurrent writes — multiple users writing simultaneously would cause locking errors under SQLite. Cloud SQL handles connection pooling and concurrent access natively. Schema migrations will be managed via Alembic or a lightweight equivalent.
+Every later command reads these, so run them in the same shell:
 
-**Secrets**
-All credentials — LinkedIn session tokens, `ANTHROPIC_API_KEY`, database connection strings — move to **Secret Manager**. Nothing sensitive is hardcoded or stored in environment files in the container image. Cloud Run retrieves secrets at runtime via the Secret Manager API.
+```bash
+export PROJECT_ID=your-gcp-project-id
+export REGION=europe-west2                  # any Cloud Run region
+export BUCKET=your-unique-bucket-name       # bucket names are global
+export GITHUB_REPO=your-github-user/likarchive   # only needed for CI (step 9)
 
-**Scheduler**
-The local `scheduler.py` process (kept alive with `nohup`) is replaced by **Cloud Scheduler** triggering a Cloud Run job on a daily cron schedule. Cloud Run containers are stateless and spin down when idle — a persistent background process is not viable. This is the same pattern used in other GCP pipeline work (Cloud Scheduler → Cloud Run → BigQuery).
-
-**Authentication**
-Multi-user support requires user accounts, login flows, and per-user data isolation. Each user's posts, tags, and sync history are scoped to their account. This adds auth middleware (likely Firebase Auth or a simple JWT implementation) and user-keyed database tables.
-
-### Browser session persistence — the hard problem
-
-This is the most architecturally complex part of the Cloud Run migration, and the reason Phase 3 is non-trivial.
-
-Locally, Playwright saves the authenticated LinkedIn browser session to `browser_profile/` on disk. This persists between runs because the filesystem is stable. Cloud Run containers are **stateless and ephemeral** — the local filesystem is wiped between invocations. A session saved during one run does not exist in the next.
-
-**The solution: Cloud Storage as session store**
-
-Each user's browser profile is stored in an isolated path in Cloud Storage:
-
-```
-gs://likarchive-sessions/{user_id}/browser_profile/
+export PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+export SA=likarchive-sa@$PROJECT_ID.iam.gserviceaccount.com
+export AR=$REGION-docker.pkg.dev/$PROJECT_ID/likarchive
+gcloud config set project "$PROJECT_ID"
 ```
 
-At the start of each Cloud Run invocation, the sync job:
+### 2. Enable APIs and create the runtime service account
 
-1. Pulls the user's browser profile from Cloud Storage to the container's ephemeral local filesystem
-2. Launches Playwright using that local profile
-3. Runs the scrape
-4. If the session was refreshed during the run, pushes the updated profile back to Cloud Storage before the container shuts down
+```bash
+gcloud services enable run.googleapis.com cloudscheduler.googleapis.com \
+  secretmanager.googleapis.com artifactregistry.googleapis.com storage.googleapis.com \
+  bigquery.googleapis.com bigqueryconnection.googleapis.com aiplatform.googleapis.com \
+  iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
 
-**Access controls**
-Each user's session folder must be readable only by that user's execution context. This is enforced via IAM conditions on the bucket, or by using separate per-user service accounts. A globally readable session bucket would be a significant security vulnerability.
+gcloud iam service-accounts create likarchive-sa --display-name="Likarchive runtime"
+```
 
-**Session expiry — the unsolved problem**
-LinkedIn sessions don't persist indefinitely. Periodic re-authentication is required, particularly if LinkedIn's bot detection flags unusual access patterns. Re-authentication via Playwright requires an interactive headed browser — which is not available in a headless Cloud Run container.
+### 3. Storage bucket for the database
 
-The planned approach is a **local re-auth step**: when a session expires, the user runs `save_session.py` locally (which opens a headed browser for manual login), then the refreshed `browser_profile/` is uploaded to Cloud Storage to replace the stale session. This is a deliberate architectural compromise — it keeps re-authentication out of the hosted environment where it would be technically complex, at the cost of requiring occasional local intervention from the user.
+```bash
+gcloud storage buckets create "gs://$BUCKET" --location="$REGION" --uniform-bucket-level-access
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
+  --member="serviceAccount:$SA" --role=roles/storage.objectAdmin
+```
 
-This limitation would need to be reconsidered for a true zero-local-setup multi-user product, potentially requiring a separate hosted re-auth flow with a virtual display (e.g. Xvfb) or a switch away from session-based auth entirely.
+### 4. Secrets
+
+Pipe secret values in with `printf '%s'`, not by copying a line from `.env`: a value saved with its surrounding quotes will be rejected by the API.
+
+```bash
+gcloud secrets create linkedin-auth-state --data-file=auth_state.json
+printf '%s' 'sk-ant-...' | gcloud secrets create anthropic-api-key --data-file=-
+printf '%s' 'sk_test_...' | gcloud secrets create clerk-secret-key --data-file=-
+
+for s in linkedin-auth-state anthropic-api-key clerk-secret-key; do
+  gcloud secrets add-iam-policy-binding "$s" \
+    --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor
+done
+```
+
+When your LinkedIn session expires, run `python save_session.py` locally again, then
+`gcloud secrets versions add linkedin-auth-state --data-file=auth_state.json`.
+
+### 5. BigQuery (for "Ask Archive")
+
+```bash
+bq mk --location="$REGION" --dataset "$PROJECT_ID:likarchive"
+bq mk --connection --location="$REGION" --project_id="$PROJECT_ID" \
+  --connection_type=CLOUD_RESOURCE likarchive_vertex_conn
+
+# The connection has its own service account, which calls Vertex AI for embeddings
+CONN_SA=$(bq show --connection --format=json "$PROJECT_ID.$REGION.likarchive_vertex_conn" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["cloudResource"]["serviceAccountId"])')
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$CONN_SA" --role=roles/aiplatform.user
+
+# Let the runtime account run queries, write the mirror table, and use the connection
+for r in roles/bigquery.jobUser roles/bigquery.dataEditor roles/bigquery.connectionUser; do
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$SA" --role="$r"
+done
+```
+
+If the project is shared with other work, grant `dataEditor` on the `likarchive` dataset and `connectionUser` on the connection instead of on the whole project.
+
+### 6. Build and push the images
+
+Build for `linux/amd64` even on an Apple Silicon Mac: Cloud Run won't start an arm64 image.
+
+```bash
+gcloud artifacts repositories create likarchive --repository-format=docker --location="$REGION"
+gcloud auth configure-docker "$REGION-docker.pkg.dev"
+
+docker build --platform linux/amd64 -t "$AR/likarchive:v1" .                    # scraper
+docker build --platform linux/amd64 -f Dockerfile.ui -t "$AR/likarchive-ui:v1" . # GUI
+docker push "$AR/likarchive:v1"
+docker push "$AR/likarchive-ui:v1"
+```
+
+### 7. Scraper job, then a small first run
+
+```bash
+gcloud run jobs create likarchive-scraper --image="$AR/likarchive:v1" --region="$REGION" \
+  --service-account="$SA" --memory=4Gi --cpu=2 --task-timeout=7200 \
+  --set-env-vars="GCP_PROJECT=$PROJECT_ID,GCS_BUCKET=$BUCKET,AUTH_STATE_SECRET=linkedin-auth-state,DB_PATH=/tmp/linkedin_likes.db,STATE_PATH=/tmp/auth_state.json,BQ_DATASET=likarchive,BQ_LOCATION=$REGION" \
+  --set-secrets="ANTHROPIC_API_KEY=anthropic-api-key:latest"
+
+# Capped test first: 5 posts
+gcloud run jobs execute likarchive-scraper --region="$REGION" --update-env-vars=MAX_POSTS=5 --wait
+```
+
+Once that works, run it without the cap to fetch your backlog. A long backlog can take several runs; each run saves its progress. Then build the embedding table "Ask Archive" searches (re-run this occasionally as the archive grows):
+
+```bash
+GCP_PROJECT=$PROJECT_ID BQ_LOCATION=$REGION python -m ai_rag.bq_embedding
+```
+
+### 8. GUI service and daily schedule
+
+```bash
+gcloud run deploy likarchive-ui --image="$AR/likarchive-ui:v1" --region="$REGION" \
+  --service-account="$SA" --memory=512Mi --allow-unauthenticated \
+  --set-env-vars="GCP_PROJECT=$PROJECT_ID,GCS_BUCKET=$BUCKET,DB_PATH=/tmp/linkedin_likes.db,BQ_DATASET=likarchive,BQ_LOCATION=$REGION,CLERK_PUBLISHABLE_KEY=pk_test_...,CLERK_AUTHORIZED_PARTIES=https://likarchive-ui-$PROJECT_NUMBER.$REGION.run.app" \
+  --set-secrets="CLERK_SECRET_KEY=clerk-secret-key:latest,ANTHROPIC_API_KEY=anthropic-api-key:latest"
+```
+
+Check that the URL `gcloud` prints matches the one in `CLERK_AUTHORIZED_PARTIES`. If it doesn't, update the variable with `gcloud run services update likarchive-ui --region="$REGION" --update-env-vars=CLERK_AUTHORIZED_PARTIES=<printed URL>`. Sign-in is rejected from any origin not on that list. "Allow unauthenticated" only lets people reach the page: Clerk sign-in still guards all the data.
+
+```bash
+gcloud run jobs add-iam-policy-binding likarchive-scraper --region="$REGION" \
+  --member="serviceAccount:$SA" --role=roles/run.invoker
+
+gcloud scheduler jobs create http likarchive-daily-sync --location="$REGION" \
+  --schedule="0 7 * * *" --time-zone=UTC --http-method=POST \
+  --uri="https://$REGION-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/$PROJECT_ID/jobs/likarchive-scraper:run" \
+  --oauth-service-account-email="$SA"
+```
+
+### 9. Optional: deploy the GUI from GitHub on every push
+
+`.github/workflows/deploy.yml` rebuilds and deploys the GUI (never the scraper) on each push to `main`. It signs in to GCP with Workload Identity Federation, so no key is stored in GitHub.
+
+```bash
+gcloud iam service-accounts create likarchive-ci --display-name="Likarchive CI"
+export CI_SA=likarchive-ci@$PROJECT_ID.iam.gserviceaccount.com
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$CI_SA" --role=roles/artifactregistry.writer
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$CI_SA" --role=roles/run.developer
+gcloud iam service-accounts add-iam-policy-binding "$SA" \
+  --member="serviceAccount:$CI_SA" --role=roles/iam.serviceAccountUser   # only on the runtime account
+
+gcloud iam workload-identity-pools create github-pool --location=global
+gcloud iam workload-identity-pools providers create-oidc github-provider \
+  --location=global --workload-identity-pool=github-pool \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
+  --attribute-condition="assertion.repository == '$GITHUB_REPO'"
+gcloud iam service-accounts add-iam-policy-binding "$CI_SA" --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github-pool/attribute.repository/$GITHUB_REPO"
+```
+
+The attribute condition matters: without it, any GitHub repository could deploy as this account.
+
+Then, in your GitHub repo, go to **Settings → Secrets and variables → Actions → Variables** and add:
+
+| Variable | Value |
+| --- | --- |
+| `GCP_PROJECT_ID` | your project ID |
+| `GCP_REGION` | your region |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | `projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github-pool/providers/github-provider` |
+| `GCP_SERVICE_ACCOUNT` | `likarchive-ci@<PROJECT_ID>.iam.gserviceaccount.com` |
+
+If any are missing, the workflow stops at its first step and names them. If you don't want CI, disable Actions for the repo.
+
+To update the scraper later, do it by hand (deliberately, since it runs against your live LinkedIn session): build and push a new tag as in step 6, then `gcloud run jobs update likarchive-scraper --region="$REGION" --image="$AR/likarchive:<tag>"`.

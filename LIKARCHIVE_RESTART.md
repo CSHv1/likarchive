@@ -8,9 +8,9 @@ A Python/Playwright scraper that logs into LinkedIn, navigates to the saved-post
 
 ## Current state
 
-**Live on GCP** (project `csh-data-engineering-on-gcp`, region `europe-west2`):
+**Live on GCP** (project `<PROJECT_ID>`, region `europe-west2`):
 - Scraper: Cloud Run **Job** `likarchive-scraper` — `gcloud run jobs execute likarchive-scraper --region europe-west2`. Image **pinned to a specific digest** (not `:latest` — see Phase 9), so it's unaffected by GUI deploys; update deliberately with `gcloud run jobs update likarchive-scraper --image=...@sha256:...`.
-- GUI: Cloud Run **Service** `likarchive-ui` — `https://likarchive-ui-588295099118.europe-west2.run.app` — **now requires Clerk sign-in** (open sign-up: anyone with the link can create an account). Auto-deploys on every push to `main` via GitHub Actions. Runs its own lightweight image (`likarchive-ui`, built from `Dockerfile.ui` — ~224MB, no Playwright/Chromium), fully decoupled from the scraper's heavy image.
+- GUI: Cloud Run **Service** `likarchive-ui` — `https://likarchive-ui-<PROJECT_NUMBER>.<REGION>.run.app` — **now requires Clerk sign-in** (open sign-up: anyone with the link can create an account). Auto-deploys on every push to `main` via GitHub Actions. Runs its own lightweight image (`likarchive-ui`, built from `Dockerfile.ui` — ~224MB, no Playwright/Chromium), fully decoupled from the scraper's heavy image.
 - Storage: `gs://likarchive-db` (SQLite DB), Secret Manager (`linkedin-auth-state`, `anthropic-api-key`, `clerk-secret-key`)
 - Scheduler: `likarchive-daily-sync`, fires `0 7 * * *` UTC via the Cloud Run Admin API (not a service URL — the scraper is a Job, see below)
 - Monitoring: alert policy on `likarchive-scraper` execution failures → email to my personal email
@@ -18,7 +18,7 @@ A Python/Playwright scraper that logs into LinkedIn, navigates to the saved-post
 - **485 real posts archived and fully tagged**, confirmed served correctly by the GUI (now behind sign-in). Daily incremental runs now complete in ~1m15s (was previously hitting the 1h/2h task-timeout every time — see Known open items history below).
 - **"Ask Archive" RAG panel (Phase 10, 2026-11-23, hardened 2026-11-24)**: a second sidebar view in the GUI, backed by `/api/ask` -> `ai_rag/api_ask.py` -> BigQuery `VECTOR_SEARCH` over `likarchive.liked_posts_embedding` (built by `ai_rag/bq_embedding.py`, fed by `bq_sink.py`/Phase 8) -> `claude-opus-5` synthesis with web-search fallback. First real end-user session (2026-11-24) surfaced and fixed: a BigQuery connection IAM gap (`likarchive-sa` needed `bigquery.connectionUser`), gunicorn's 30s default worker timeout being shorter than a real round trip, fragmented multi-bubble answers, and raw (unrendered) Markdown output — see `CLAUDE.md`'s Phase 10 section for the full writeup. Also now has a mobile-responsive layout (sidebar collapses to an off-canvas drawer below 760px).
 
-**Branch:** `post_mvp` merged into `main` 2026-08-12 (fast-forward); CI/CD + Clerk work merged into `main` 2026-10-07 (`post_mvp_cicd`, fast-forward). `main` is current and deployed. Public repo — `github.com/CSHv1/likarchive`.
+**Branch:** `post_mvp` merged into `main` 2026-08-12 (fast-forward); CI/CD + Clerk work merged into `main` 2026-10-07 (`post_mvp_cicd`, fast-forward). `main` is current and deployed. Public repo — `github.com/<GITHUB_REPO>`.
 
 ## Known open items (not blocking, tracked as tasks)
 

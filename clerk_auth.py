@@ -20,12 +20,14 @@ from flask import jsonify, request
 
 CLERK_SECRET_KEY = os.getenv("CLERK_SECRET_KEY")
 
-# Origins the GUI is actually served from — the local dev server plus the
-# live Cloud Run URL. Clerk rejects tokens whose origin isn't in this list.
+# Origins the GUI is actually served from. Clerk rejects tokens whose origin
+# isn't in this list. Defaults to the local dev server only; in Cloud Run, set
+# CLERK_AUTHORIZED_PARTIES to a comma-separated list that includes your
+# service's URL (e.g. "https://likarchive-ui-<PROJECT_NUMBER>.<REGION>.run.app").
 AUTHORIZED_PARTIES = [
     p.strip() for p in os.getenv(
         "CLERK_AUTHORIZED_PARTIES",
-        "http://localhost:5000,https://likarchive-ui-588295099118.europe-west2.run.app",
+        "http://localhost:5000",
     ).split(",") if p.strip()
 ]
 

@@ -23,10 +23,12 @@ GCP_PROJECT = os.getenv("GCP_PROJECT")
 BQ_DATASET = os.getenv("BQ_DATASET", "likarchive")
 ENDPOINT = os.getenv("ENDPOINT", "text-embedding-005")
 MODEL_ID = os.getenv("EMBEDDING_MODEL", "linkedinposts_text_embedding")
-CONNECTION = os.getenv(
-    "CONNECTION",
-    "csh-data-engineering-on-gcp.europe-west2.likarchive_vertex_conn",
-)
+# BigQuery connection the remote embedding model runs through, as
+# "<project>.<location>.<connection_id>". Set CONNECTION to give it whole, or
+# let it be built from GCP_PROJECT + BQ_LOCATION + BQ_CONNECTION_ID.
+BQ_LOCATION = os.getenv("BQ_LOCATION", "europe-west2")
+BQ_CONNECTION_ID = os.getenv("BQ_CONNECTION_ID", "likarchive_vertex_conn")
+CONNECTION = os.getenv("CONNECTION") or f"{GCP_PROJECT}.{BQ_LOCATION}.{BQ_CONNECTION_ID}"
 SOURCE_TABLE_ID = f"{GCP_PROJECT}.{BQ_DATASET}.liked_posts"
 EMBEDDING_TABLE_ID = f"{GCP_PROJECT}.{BQ_DATASET}.liked_posts_embedding"
 

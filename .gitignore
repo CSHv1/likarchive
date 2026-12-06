@@ -39,3 +39,5 @@ sync.log
 # Claude Code internal
 .claude/
 .playwright/
+# Per-copy deployment values (real project ID etc.) — see CLAUDE.md
+CLAUDE.local.md
