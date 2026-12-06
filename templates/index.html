@@ -4,6 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Likarchive</title>
+  <script>
+    // Saved choice wins; otherwise follow the device's setting
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('likarchive.theme'); } catch (e) {}
+      if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <script>window.__CLERK_PUBLISHABLE_KEY = "{{ clerk_publishable_key }}";</script>
   <!-- Markdown rendering for "Ask Archive" answers (Claude's responses come back as Markdown) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
@@ -23,9 +32,37 @@
       --blue-tint:     #EAF4FF;
       --blue-hover:    #DCEEFF;
       --blue-sel:      #D7E9FF;
+      --blue-fill:     #0A66C2;   /* filled buttons/bubbles (white text on top) */
+      --danger-text:   #8A1F1F;
+      --danger-bg:     #FDECEC;
+      --danger-border: #F5C6C6;
+      --code-bg:       rgba(0,0,0,0.06);
+      color-scheme: light;
       --radius-card:   14px;
       --radius-pill:   999px;
       --sidebar-w:     248px;
+    }
+    /* Dark theme: same variable names, so every component follows */
+    :root[data-theme="dark"] {
+      --bg:            #0F141A;
+      --surface:       #171D24;
+      --surface-2:     #1F2730;
+      --border:        #2C3641;
+      --divider:       #232C36;
+      --text-1:        #E6EDF3;
+      --text-2:        #A9B6C3;
+      --text-muted:    #7D8A97;
+      --blue:          #5AA9F0;   /* text/links: lighter for contrast on dark */
+      --blue-dark:     #8CC4F6;
+      --blue-tint:     #1A2A3B;
+      --blue-hover:    #20344A;
+      --blue-sel:      #1F3550;
+      --blue-fill:     #2672C7;
+      --danger-text:   #F4B4B4;
+      --danger-bg:     #3A1D1F;
+      --danger-border: #5C2B2E;
+      --code-bg:       rgba(255,255,255,0.08);
+      color-scheme: dark;        /* native date pickers, scrollbars */
     }
 
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -135,8 +172,8 @@
       padding: 0 6px;
       font-size: 11px;
       font-weight: 600;
-      color: #8A1F1F;
-      background: #FDECEC;
+      color: var(--danger-text);
+      background: var(--danger-bg);
       visibility: visible;
     }
     /* touch screens have no hover — always show the delete button */
@@ -164,6 +201,50 @@
     }
 
     .sb-section-chevron { font-size: 10px; color: var(--text-muted); }
+
+    /* Export actions + Settings rows */
+    .sb-action {
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--text-2);
+      cursor: pointer;
+      user-select: none;
+    }
+    .sb-action:hover { background: var(--blue-tint); color: var(--blue); }
+    .sb-note { padding: 2px 8px; font-size: 11.5px; color: var(--text-muted); }
+    .sb-note:empty { display: none; }
+    .sb-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 8px;
+      font-size: 13px;
+      color: var(--text-2);
+      cursor: pointer;
+      user-select: none;
+    }
+    .sb-toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
+    .sb-switch {
+      position: relative;
+      width: 32px; height: 18px;
+      border-radius: 9px;
+      background: var(--border);
+      transition: background 0.15s;
+      flex-shrink: 0;
+    }
+    .sb-switch::after {
+      content: '';
+      position: absolute;
+      top: 2px; left: 2px;
+      width: 14px; height: 14px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.15s;
+    }
+    .sb-toggle input:checked + .sb-switch { background: var(--blue-fill); }
+    .sb-toggle input:checked + .sb-switch::after { transform: translateX(14px); }
+    .sb-toggle input:focus-visible + .sb-switch { outline: 2px solid var(--blue); outline-offset: 2px; }
 
     .sb-filter-list {
       padding: 0 10px 6px;
@@ -387,7 +468,7 @@
       transition: background 0.1s;
     }
     .tag:hover  { background: var(--blue-hover); }
-    .tag.active { background: var(--blue); color: #fff; }
+    .tag.active { background: var(--blue-fill); color: #fff; }
 
     /* Load more */
     #load-more { text-align: center; padding: 14px 0 4px; }
@@ -482,7 +563,7 @@
       max-width: 85%;
       margin: 0 0 10px auto;
       padding: 9px 14px;
-      background: var(--blue);
+      background: var(--blue-fill);
       color: #fff;
       border-radius: 14px 14px 4px 14px;
       font-size: 13.5px;
@@ -543,10 +624,10 @@
     #ask-input::placeholder { color: var(--text-muted); }
     #ask-input:focus { border-color: var(--blue); }
 
-    #ask-submit {
+    #ask-submit, #ask-new {
       flex-shrink: 0;
       padding: 10px 18px;
-      background: var(--blue);
+      background: var(--blue-fill);
       border: none;
       border-radius: 10px;
       font-size: 13px;
@@ -554,29 +635,21 @@
       color: #fff;
       cursor: pointer;
       transition: background 0.15s;
+      white-space: nowrap;
     }
     /* hover only on real pointers — touch browsers leave :hover stuck after a tap */
-    @media (hover: hover) { #ask-submit:hover { background: var(--blue-dark); } }
-    #ask-submit.stop { background: var(--text-2); }
+    @media (hover: hover) { #ask-submit:hover, #ask-new:hover { background: #004182; } }
+    #ask-submit.stop { background: #5F6E7D; }
 
     .ask-composer-foot {
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
       align-items: center;
       max-width: 640px;
       margin: 6px auto 0;
       font-size: 11.5px;
       color: var(--text-muted);
     }
-    #ask-new {
-      background: none;
-      border: none;
-      padding: 0;
-      font: inherit;
-      color: var(--blue);
-      cursor: pointer;
-    }
-    #ask-new:hover { text-decoration: underline; }
 
     .ask-answer {
       background: var(--surface);
@@ -647,9 +720,9 @@
 
     .ask-error {
       margin: 0 0 10px;
-      color: #8A1F1F;
-      background: #FDECEC;
-      border: 1px solid #F5C6C6;
+      color: var(--danger-text);
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
       border-radius: 8px;
       padding: 10px 14px;
       font-size: 12.5px;
@@ -687,13 +760,13 @@
     }
     #sync-banner.error {
       display: block;
-      background: #FDECEC;
-      color: #8A1F1F;
-      border-bottom-color: #F5C6C6;
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      border-bottom-color: var(--danger-border);
     }
     #sync-banner strong { font-weight: 700; }
     #sync-banner code {
-      background: rgba(0,0,0,0.06);
+      background: var(--code-bg);
       padding: 1px 5px;
       border-radius: 4px;
       font-size: 11.5px;
@@ -731,9 +804,9 @@
         z-index: 50;
         transform: translateX(-100%);
         transition: transform 0.2s ease;
-        box-shadow: 2px 0 16px rgba(10, 20, 30, 0.18);
       }
-      #sidebar.open { transform: translateX(0); }
+      /* shadow only while open — otherwise it peeks in at the left edge */
+      #sidebar.open { transform: translateX(0); box-shadow: 2px 0 16px rgba(10, 20, 30, 0.18); }
 
       #sidebar-toggle { display: inline-flex; align-items: center; justify-content: center; }
 
@@ -752,6 +825,8 @@
       .ask-composer { padding-left: 14px; padding-right: 14px; }
       .ask-intro strong { font-size: 15.5px; }
       #ask-input { font-size: 16px; }
+      #ask-submit, #ask-new { padding: 10px 12px; }
+      #ask-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .ask-hint { display: none; }
     }
   </style>
@@ -820,8 +895,29 @@
     </div>
 
     <div class="sb-section">
-      <div class="sb-nav-item disabled">Export</div>
-      <div class="sb-nav-item disabled">Settings</div>
+      <div class="sb-section-head" data-target="export-list">
+        <span class="sb-section-label">Export</span>
+        <span class="sb-section-chevron">▸</span>
+      </div>
+      <div class="sb-filter-list" id="export-list" style="display:none">
+        <div class="sb-action" id="export-json">Ask Archive chats (JSON)</div>
+        <div class="sb-action" id="export-csv">Ask Archive chats (CSV)</div>
+        <div class="sb-note" id="export-note"></div>
+      </div>
+    </div>
+
+    <div class="sb-section">
+      <div class="sb-section-head" data-target="settings-list">
+        <span class="sb-section-label">Settings</span>
+        <span class="sb-section-chevron">▸</span>
+      </div>
+      <div class="sb-filter-list" id="settings-list" style="display:none">
+        <label class="sb-toggle">
+          <span>Dark mode</span>
+          <input type="checkbox" id="dark-toggle" role="switch">
+          <span class="sb-switch" aria-hidden="true"></span>
+        </label>
+      </div>
     </div>
   </nav>
 </aside>
@@ -853,9 +949,9 @@
       <div class="ask-box">
         <textarea id="ask-input" rows="1" placeholder="e.g. What have people been saying about agentic AI workflows?"></textarea>
         <button id="ask-submit">Send</button>
+        <button id="ask-new">New chat</button>
       </div>
       <div class="ask-composer-foot">
-        <button id="ask-new">New chat</button>
         <span class="ask-hint">Enter to send · Shift+Enter for a new line</span>
       </div>
     </div>
@@ -990,6 +1086,9 @@ function initApp() {
   document.getElementById('nav-ask').addEventListener('click', showAskPanel);
   document.getElementById('ask-submit').addEventListener('click', submitAsk);
   document.getElementById('ask-new').addEventListener('click', newAskChat);
+  initSettings();
+  document.getElementById('export-json').addEventListener('click', () => exportChats('json'));
+  document.getElementById('export-csv').addEventListener('click', () => exportChats('csv'));
   document.getElementById('ask-chats').addEventListener('click', e => {
     const del = e.target.closest('[data-del]');
     if (del) {
@@ -1304,6 +1403,67 @@ function showAskPanel() {
   document.getElementById('ask-panel').classList.add('visible');
   closeSidebar();
   document.getElementById('ask-input').focus();
+}
+
+// ── Settings ─────────────────────────────────────────────────────────────
+// The theme is applied by the inline script in <head> before first paint;
+// this just keeps the switch in step and saves changes (per browser).
+function initSettings() {
+  const t = document.getElementById('dark-toggle');
+  t.checked = document.documentElement.dataset.theme === 'dark';
+  t.addEventListener('change', () => {
+    const theme = t.checked ? 'dark' : 'light';
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('likarchive.theme', theme); } catch (_) {}
+  });
+}
+
+// ── Export ───────────────────────────────────────────────────────────────
+// Ask Archive chats live only in this browser (see below), so export is
+// client-side too: nothing goes to the server.
+function exportChats(format) {
+  const note = document.getElementById('export-note');
+  if (!ASK.chats.length) { note.textContent = 'No saved chats yet.'; return; }
+  note.textContent = '';
+  const stamp = new Date().toISOString().slice(0, 10);
+  const iso = ms => (ms ? new Date(ms).toISOString() : '');
+  let body, type;
+  if (format === 'json') {
+    const chats = ASK.chats.map(c => ({
+      id: c.id,
+      title: c.title,
+      updated: iso(c.updated),
+      turns: c.turns.map(t => ({
+        question: t.q,
+        answer: t.a || '',
+        sources: (t.sources || []).map(s => ({ title: s.title || '', url: s.url })),
+        stopped: !!t.stopped,
+      })),
+    }));
+    body = JSON.stringify({ exported: new Date().toISOString(), chats }, null, 2);
+    type = 'application/json';
+  } else {
+    // One row per question/answer turn
+    const cell = v => {
+      let x = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(x)) x = "'" + x;   // stop spreadsheets running it as a formula
+      return '"' + x.replace(/"/g, '""') + '"';
+    };
+    const rows = [['chat_id', 'chat_title', 'chat_updated', 'turn', 'question', 'answer', 'sources']];
+    ASK.chats.forEach(c => c.turns.forEach((t, i) => rows.push([
+      c.id, c.title, iso(c.updated), i + 1, t.q, t.a || '',
+      (t.sources || []).map(s => s.url).join(' | '),
+    ])));
+    body = '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n');  // BOM so Excel reads UTF-8
+    type = 'text/csv';
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], { type }));
+  a.download = `likarchive-chats-${stamp}.${format}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 // ── Ask Archive chats ────────────────────────────────────────────────────
