@@ -346,3 +346,18 @@ Caught one real bug this way that code review alone had missed earlier in the se
 - Verified with Playwright (Clerk and `/api/*` mocked, real local posts): theme toggle + persistence across reload, device-dark default, both downloads, composer geometry at 1280×800 and 390×844, no page errors.
 
 **Follow-up (2026-10-10): GUI split onto its own lightweight image.** `likarchive-ui` never touches a browser but had been sharing the scraper's Playwright/Chromium-inclusive image (2.13GB) since Phase 4 — a deferred optimization finally picked up here. New `Dockerfile.ui` (`python:3.11-slim` base) + `requirements-ui.txt` (just `flask`/`gunicorn`/`python-dotenv`/`google-cloud-storage`/`clerk-backend-api`/`httpx` — `db.py` itself is pure stdlib) builds a 224MB image, roughly a 90% reduction. Deliberately an **explicit `COPY` allowlist** (`app.py db.py db_sync.py clerk_auth.py` + `templates/`) rather than the main Dockerfile's `COPY . .` — opposite risk direction: the main Dockerfile's fix was about under-inclusion (a new first-party module silently missing), while this image's risk is over-inclusion, so a new module earning a place in the lean image should be a deliberate choice, not something swept in by default. `deploy.yml` now builds/pushes/deploys only `likarchive-ui:<sha>` from `Dockerfile.ui`, fully decoupled from the scraper's image — CI no longer touches the heavy image at all, not even to build it; it's built/pushed/updated by hand exactly like before CI/CD existed, consistent with the scraper's manual-update design. Verified locally before ever pushing (image contents inspected, both `/` and `/api/*` behavior confirmed identical to the old shared image) and end-to-end in production after deploy (new revision confirmed running `likarchive-ui@sha256:...`, zero errors, scraper Job confirmed still untouched).
+
+### Backlog — ideas not yet built
+
+Candidates for future work, roughly in order of usefulness. Not committed to; pick from here when planning a next phase, and move an item into a real phase section once it's started.
+
+**Export** (the sidebar's Export section already does Ask Archive chats as JSON/CSV, client-side — see Phase 10's 2026-12-06 follow-up):
+- [ ] **Posts as CSV/JSON** — the whole archive (author, date, link, text, tags). Needs a small `@require_auth` route in `app.py` that streams the rows; the most broadly useful of these.
+- [ ] **Current filtered view** — export exactly what the active search/tag/author/date filters show. Same route, taking the same query params as `/api/posts` minus pagination.
+- [ ] **One chat as Markdown** — a "Copy" / "Download .md" action per saved chat, for pasting into notes or docs. Client-side only.
+- [ ] **Markdown for Obsidian/Notion** — one `.md` file per post with tags as YAML front-matter, zipped. Server-side (zip of many files).
+- [ ] **Tags and authors summary** — counts per tag/author over time as CSV, for spreadsheet charts.
+- [ ] **Full backup** — download the SQLite file itself, for keeping or moving elsewhere. Simple, but it's the entire archive in one click, so worth a confirm step.
+
+**UI:**
+- [ ] Match Clerk's own popups (user menu, sign-in) to dark mode via Clerk's `appearance` config — they currently stay light.
